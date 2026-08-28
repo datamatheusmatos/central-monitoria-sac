@@ -1,0 +1,12 @@
+{
+  "name": "central-monitoria-sac",
+  "compatibility_date": "2026-08-01",
+  "main": "_worker.js",
+  "assets": {
+    "directory": "./",
+    "binding": "ASSETS"
+  },
+  "kv_namespaces": [
+    { "binding": "SAC_KV", "id": "COLOQUE_AQUI_O_ID_DO_NAMESPACE" }
+  ]
+}
