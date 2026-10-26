@@ -1,0 +1,19 @@
+{
+  "name": "central-monitoria-sac",
+  "compatibility_date": "2026-08-01",
+  "main": "_worker.js",
+  "assets": {
+    "directory": "./",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+  "kv_namespaces": [
+    { "binding": "SAC_KV", "id": "0818a3f11a4548cb85cfb6a244e4f22f" }
+  ],
+  "vars": {
+    "KV_BINDING": "SAC_KV",
+    "TEAM_DOMAIN": "mute-lab-d726.cloudflareaccess.com",
+    "POLICY_AUD": "dcabaaaec42d762a3b35b22ba8c0b55eb70f446ef9b1bb0049d5b8bfed732f6e",
+    "ADMIN_EMAILS": "anny.santos@altenburg.com.br, elisa.mendes@altenburg.com.br, raquel.jesus@altenburg.com.br"
+  }
+}
