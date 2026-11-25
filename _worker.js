@@ -22,6 +22,8 @@
      POLICY_AUD    o "Application Audience (AUD) Tag" do Access
      ADMIN_EMAILS  e-mails da gestão separados por vírgula
      KV_BINDING    (opcional) nome do binding do KV, se houver mais de um
+     EXPORT_CLIENT_ID (opcional) Client ID do token de serviço que pode ler
+                   /api/export/monitorias. Sem ela, essa rota fica desligada.
    ===================================================================== */
 
 const CHAVE_ACESSOS = 'acessos_portal';
@@ -44,6 +46,9 @@ async function rotear(request, env) {
   const path = url.pathname.replace(/\/+$/, '') || '/';
   const kv = acharKV(env);
   if (!kv) return texto('O Worker não encontrou o banco (KV). Confira o binding do KV nas configurações.', 500);
+
+  /* exportação só de leitura para outro sistema (token de serviço do Access, sem e-mail) */
+  if (path === '/api/export/monitorias') return exportarMonitorias(request, env, kv, url);
 
   const email = await validarAccess(request, env);
   if (!email) return paginaAviso('Entre pelo link da central', 'Não foi possível confirmar sua identidade. Abra o link de novo e entre com seu e-mail.', 401);
@@ -152,6 +157,11 @@ function resolverAlvo(quem, url, acessos) {
 /* ======================= Cloudflare Access (JWT) ======================= */
 let _certs = null, _certsEm = 0;
 async function validarAccess(request, env) {
+  const payload = await lerTokenAccess(request, env);
+  return payload && payload.email ? String(payload.email).toLowerCase() : null;
+}
+/* confere o token do Access e devolve o conteúdo dele (ou null se não for válido) */
+async function lerTokenAccess(request, env) {
   const token = request.headers.get('cf-access-jwt-assertion') || lerCookie(request, 'CF_Authorization');
   if (!token || !env.TEAM_DOMAIN || !env.POLICY_AUD) return null;
   const partes = token.split('.');
@@ -169,7 +179,7 @@ async function validarAccess(request, env) {
   const aud = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
   if (!aud.includes(env.POLICY_AUD)) return null;
   if (payload.iss && payload.iss !== dominio) return null;
-  return payload.email ? String(payload.email).toLowerCase() : null;
+  return payload;
 }
 async function chavePublica(dominio, kid, forcar) {
   if (forcar || !_certs || Date.now() - _certsEm > 3600_000) {
@@ -515,6 +525,69 @@ async function avaliadorExcluir(request, kv, quem) {
   const final = lista.filter(t => t !== alvo);
   await kv.put(chave, JSON.stringify(final));
   return json({ ok: true, monitorias: minhas(final, quem) });
+}
+
+/* ======================= exportação de monitorias (só leitura) ======================= */
+/* GET /api/export/monitorias?de=AAAA-MM&ate=AAAA-MM  (sem parâmetros = tudo)
+   Usada pelo app de Onboarding SAC para mostrar as notas nos Indicadores da gestão.
+   - Só aceita o token de serviço do Access cujo Client ID está em EXPORT_CLIENT_ID.
+     Pessoa logada (qualquer perfil) recebe 403. Sem EXPORT_CLIENT_ID, a rota fica desligada (404).
+   - Só leitura: não grava nada no banco.
+   - Só sai o resumo de cada monitoria (data, competência, canal, categoria, nota, contestação,
+     reincidência e motivo). Feedback, pontos fortes, detratores e avaliação item a item NÃO saem. */
+async function exportarMonitorias(request, env, kv, url) {
+  const clientId = String(env.EXPORT_CLIENT_ID || '').trim();
+  if (!clientId) return json({ erro: 'Rota não encontrada.' }, 404);
+  if (request.method !== 'GET') return json({ erro: 'Método não permitido.' }, 405);
+  const token = await lerTokenAccess(request, env);
+  if (!token) return json({ erro: 'Não autenticado.' }, 401);
+  if (token.email || String(token.common_name || '') !== clientId) return json({ erro: 'Sem permissão.' }, 403);
+
+  const de = url.searchParams.get('de') || '', ate = url.searchParams.get('ate') || '';
+  const mesOk = m => !m || /^\d{4}-(0[1-9]|1[0-2])$/.test(m);
+  if (!mesOk(de) || !mesOk(ate)) return json({ erro: 'Use de/ate no formato AAAA-MM.' }, 400);
+
+  const [team, metaQ, comp] = await Promise.all([
+    lerJSON(kv, 'team', []), lerJSON(kv, 'meta_qualidade', { nota: 95 }), lerJSON(kv, 'config_competencia', null)
+  ]);
+  // mesma regra do portal: a competência gravada na monitoria vale; sem ela, o mês da data (ou o anterior)
+  const regra = comp?.regra === 'anterior' ? 'anterior' : 'mesmo';
+  const competenciaDe = t => {
+    if (t.competencia) return String(t.competencia).slice(0, 7);
+    const m = String(t.data || '').slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(m)) return m;
+    return regra === 'anterior' ? mesAnterior(m) : m;
+  };
+
+  const pessoas = (Array.isArray(team) ? team : []).filter(p => p && p.id);
+  const listas = await Promise.all(pessoas.map(p => lerJSON(kv, 'tickets:' + p.id, [])));
+  const monitorias = [];
+  pessoas.forEach((p, i) => {
+    (Array.isArray(listas[i]) ? listas[i] : []).forEach(t => {
+      if (!t) return;
+      const c = competenciaDe(t);
+      if ((de && c < de) || (ate && c > ate)) return;
+      monitorias.push({
+        pessoaId: p.id, id: t.id, data: t.data || '', competencia: c, canal: t.canal || '', categoria: t.categoria || '',
+        nota: Number(t.nota) || 0, notaOriginal: t.notaOriginal ?? null, contestada: !!t.contestada,
+        reincidencia: !!t.reinc, motivo: t.motivo || ''
+      });
+    });
+  });
+  monitorias.sort((a, b) => String(b.data).localeCompare(String(a.data)));
+
+  return json({
+    geradoEm: new Date().toISOString(),
+    regraCompetencia: regra,
+    metaEquipe: Number(metaQ?.nota) || 95,
+    pessoas: pessoas.map(p => ({ id: p.id, nome: p.name || p.id, unidade: p.unidade || '' })),
+    monitorias
+  });
+}
+function mesAnterior(m) {
+  const [y, mm] = m.split('-').map(Number);
+  const d = new Date(y, mm - 2, 1);
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
 }
 
 /* =========================== utilidades =========================== */

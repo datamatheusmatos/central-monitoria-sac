@@ -14,6 +14,7 @@
     "KV_BINDING": "SAC_KV",
     "TEAM_DOMAIN": "mute-lab-d726.cloudflareaccess.com",
     "POLICY_AUD": "dcabaaaec42d762a3b35b22ba8c0b55eb70f446ef9b1bb0049d5b8bfed732f6e",
-    "ADMIN_EMAILS": "anny.santos@altenburg.com.br, elisa.mendes@altenburg.com.br, raquel.jesus@altenburg.com.br"
+    "ADMIN_EMAILS": "anny.santos@altenburg.com.br, elisa.mendes@altenburg.com.br, raquel.jesus@altenburg.com.br",
+    "EXPORT_CLIENT_ID": "91e076cec704190fe4682ddfc07098a8.access"
   }
 }
